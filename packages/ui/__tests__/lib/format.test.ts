@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   disambiguateBasenames,
   formatAgeDays,
@@ -8,10 +8,14 @@ import {
   formatDateTime,
   formatDateWith,
   formatPercent,
+  formatRelativeTime,
+  formatRelativeTimeOrNull,
+  formatShortDate,
   getDisplayTimeZone,
   isTimeZone,
   setDisplayTimeZone,
   parseDate,
+  relativeTimeParts,
   truncatePath,
 } from "../../src/lib/format";
 
@@ -236,4 +240,77 @@ describe("formatDate / formatDateTime on a missing or unparseable date", () => {
       expect(formatDateTime(value)).toBe("—");
     },
   );
+});
+
+describe("formatRelativeTime: relative under 30 days, then a short date", () => {
+  const NOW = new Date("2026-12-18T12:00:00Z");
+  const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+
+  afterEach(() => {
+    vi.useRealTimers();
+    setDisplayTimeZone("UTC");
+  });
+
+  it("reads relative up to 29 days and as a date from 30 on", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    expect(formatRelativeTime(daysAgo(0))).toBe("just now");
+    expect(formatRelativeTime(daysAgo(3))).toBe("3d ago");
+    expect(formatRelativeTime(daysAgo(29))).toBe("4w ago");
+    expect(formatRelativeTime(daysAgo(30))).toBe("Nov 18");
+    expect(formatRelativeTime(daysAgo(54))).toBe("Oct 25");
+    // Another year carries the year, so it never reads as this one.
+    expect(formatRelativeTime("2025-11-23T09:00:00Z")).toBe("Nov 23, 2025");
+  });
+
+  it("rewords the relative buckets only, the date stays en-US", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    expect(formatRelativeTime(daysAgo(3), { d: "{value} 天前" })).toBe("3 天前");
+    expect(formatRelativeTime(daysAgo(54), { d: "{value} 天前" })).toBe("Oct 25");
+  });
+
+  it("keeps the null-safe wrapper's fallback and future guard", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    expect(formatRelativeTimeOrNull(daysAgo(54))).toBe("Oct 25");
+    expect(formatRelativeTimeOrNull(null, "")).toBe("");
+    expect(formatRelativeTimeOrNull("2027-01-01T00:00:00Z")).toBe("—");
+  });
+
+  it("leaves relativeTimeParts' buckets as they were, for hosts that word them", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    expect(relativeTimeParts(daysAgo(54))).toEqual({ unit: "mo", value: 1 });
+    expect(relativeTimeParts(daysAgo(400))).toEqual({ unit: "y", value: 1 });
+  });
+});
+
+describe("formatShortDate", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    setDisplayTimeZone("UTC");
+  });
+
+  it("drops the year inside the current year and keeps it outside", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+    expect(formatShortDate("2026-11-23T10:00:00Z")).toBe("Nov 23");
+    expect(formatShortDate("2025-11-23T10:00:00Z")).toBe("Nov 23, 2025");
+    expect(formatShortDate("2026-11-01")).toBe("Nov 1");
+  });
+
+  it("reads the day and the year in the display zone", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Already Jan 1 2027 in UTC, still Dec 31 2026 in New York.
+    vi.setSystemTime(new Date("2027-01-01T02:00:00Z"));
+    setDisplayTimeZone("America/New_York");
+    expect(formatShortDate("2026-12-01T02:30:00Z")).toBe("Nov 30");
+    setDisplayTimeZone("UTC");
+    expect(formatShortDate("2026-12-01T02:30:00Z")).toBe("Dec 1, 2026");
+  });
+
+  it.each([null, undefined, "", "not a date"])("renders %s as the empty-date mark", (value) => {
+    expect(formatShortDate(value)).toBe("—");
+  });
 });
